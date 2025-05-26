@@ -43,8 +43,8 @@ def get_all_peliculas():
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
-        SELECT ID_PELICULA, TITULO, CLASIFICACION, DURACION_MINUTOS
-        FROM PELICULA
+        SELECT p.ID_PELICULA, p.TITULO, p.CLASIFICACION, DURACION_MINUTOS
+        FROM PELICULA P
     """)
     rows = cursor.fetchall()
     peliculas = []
@@ -80,7 +80,20 @@ def insert_pelicula(titulo:str, clasificacion, duracion, formato, fecha_estreno)
 def get_all_clientes():
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM CLIENTE")
+    cursor.execute("""SELECT c.id_persona, p.nombre, p.apellido, p.documento, p.email, p.telefono, tc.nombre as tipo_cliente
+    FROM CLIENTE c INNER JOIN PERSONA p ON c.id_persona = p.id_persona INNER JOIN TIPO_CLIENTE tc ON c.id_tipo_cliente = tc.id_tipo_cliente
+    """)
+    rows = cursor.fetchall()
+    columns = [col[0].lower() for col in cursor.description]
+    cursor.close()
+    conn.close()
+    # Devuelve lista de clientes como diccionarios
+    return [dict(zip(columns, row)) for row in rows]
+
+def get_tipo_clientes():
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""SELECT * FROM TIPO_CLIENTE""")
     rows = cursor.fetchall()
     columns = [col[0].lower() for col in cursor.description]
     cursor.close()
@@ -380,36 +393,73 @@ def comprar_snack(cliente_id: int, snack_id: int, cantidad: int, empleado_id: in
         LOGGER.error(f"Error en compra de snack: {e}")
         return "Error en compra de snack"
 
-
-
-
-# Registrar nuevo cliente (o actualizar datos si ya existe)
-def registrar_cliente(persona_id: int, tipo_cliente: int, descuento: float = 0.0, observacion: str = ""):
+def registrar_cliente(
+    nombre: str,
+    apellido: str,
+    documento: str,
+    email: str,
+    telefono: str,
+    fecha_nacimiento: str,
+    id_tipo_cliente: int,
+    descuento: float = 0.0,
+    observacion: str = "",
+    id_persona: int = None
+):
     try:
         conn = get_connection()
         cursor = conn.cursor()
 
-        cursor.execute("SELECT COUNT(*) FROM CLIENTE WHERE ID_PERSONA = :1", [persona_id])
-        existe = cursor.fetchone()[0]
+        if id_persona is None:
+            cursor.execute("SELECT ID_PERSONA FROM PERSONA WHERE DOCUMENTO = :1", [documento])
+            existing = cursor.fetchone()
 
-        if existe:
+            if existing:
+                return {"error": "Ya existe una persona registrada con ese documento"}
+
             cursor.execute("""
-                UPDATE CLIENTE 
-                SET ID_TIPO_CLIENTE = :1, DESCUENTO_PERSONALIZADO = :2, OBSERVACIONES_PERSONALIZADAS = :3
-                WHERE ID_PERSONA = :4
-            """, [tipo_cliente, descuento, observacion, persona_id])
+                INSERT INTO PERSONA (NOMBRE, APELLIDO, DOCUMENTO, EMAIL, TELEFONO, FECHA_NACIMIENTO)
+                VALUES (:1, :2, :3, :4, :5, TO_DATE(:6, 'YYYY-MM-DD'))
+            """, [nombre, apellido, documento, email, telefono, fecha_nacimiento])
+
+            cursor.execute("SELECT ID_PERSONA FROM PERSONA WHERE DOCUMENTO = :1", [documento])
+            id_persona = cursor.fetchone()[0]
+
+            cursor.execute("""
+                INSERT INTO CLIENTE (
+                    ID_PERSONA, ID_TIPO_CLIENTE, FECHA_REGISTRO,
+                    DESCUENTO_PERSONALIZADO, OBSERVACIONES_PERSONALIZADAS
+                ) VALUES (:1, :2, SYSDATE, :3, :4)
+            """, [id_persona, id_tipo_cliente, descuento, observacion])
+
         else:
             cursor.execute("""
-                INSERT INTO CLIENTE (ID_PERSONA, ID_TIPO_CLIENTE, FECHA_REGISTRO, DESCUENTO_PERSONALIZADO, OBSERVACIONES_PERSONALIZADAS)
-                VALUES (:1, :2, :3, :4, :5)
-            """, [persona_id, tipo_cliente, datetime.datetime.now(), descuento, observacion])
+                UPDATE PERSONA SET
+                    NOMBRE = :1,
+                    APELLIDO = :2,
+                    DOCUMENTO = :3,
+                    EMAIL = :4,
+                    TELEFONO = :5,
+                    FECHA_NACIMIENTO = TO_DATE(:6, 'YYYY-MM-DD')
+                WHERE ID_PERSONA = :7
+            """, [nombre, apellido, documento, email, telefono, fecha_nacimiento, id_persona])
+
+            cursor.execute("""
+                UPDATE CLIENTE SET
+                    ID_TIPO_CLIENTE = :1,
+                    DESCUENTO_PERSONALIZADO = :2,
+                    OBSERVACIONES_PERSONALIZADAS = :3
+                WHERE ID_PERSONA = :4
+            """, [id_tipo_cliente, descuento, observacion, id_persona])
 
         conn.commit()
         return {"mensaje": "Cliente registrado o actualizado con éxito"}
+
     except Exception as e:
         conn.rollback()
         LOGGER.error(f"Error en registrar_cliente: {e}")
-        return "Error registrando cliente"
+        return {"error": "Error registrando cliente"}
+
+
 
 # Consultar disponibilidad de asientos para una función
 def consultar_asientos_disponibles(funcion_id: int):

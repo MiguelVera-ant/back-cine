@@ -19,10 +19,31 @@ class Snack(BaseModel):
 
 
 class Cliente(BaseModel):
-    id_persona: int
+    nombre: str
+    apellido: str
+    documento: str
+    email: str
+    telefono: str
+    fecha_nacimiento: str
     id_tipo_cliente: int
-    descuento: Optional[float] = 0.0
-    observacion: Optional[str] = ""
+    descuento: float = 0.0
+    observacion: str = ""
+    id_persona: int = None 
+
+class ClienteList(BaseModel):
+    id_persona: int
+    tipo_cliente: str
+    documento: str
+    nombre: str
+    apellido: str
+    documento: str
+    email: Optional[str] = None
+    telefono: Optional[str] = None
+
+class TipoClientes(BaseModel):
+    id_tipo_cliente: int
+    nombre: str
+    descuento_porcentaje: float
 
 class ClienteDocumento(BaseModel):
     documento: str
@@ -201,6 +222,20 @@ def listar_empleados():
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.get("/clientes", response_model=List[ClienteList], tags=["Administracion"])
+def listar_clientes():
+    try:
+        return oracle.get_all_clientes()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/tipo_clientes", response_model=List[TipoClientes], tags=["Administracion"])
+def listar_tipo_clientes():
+    try:
+        return oracle.get_tipo_clientes()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @router.get("/facturas", response_model=List[Factura], tags=["Administracion"])
 def listar_facturas():
     try:
@@ -305,9 +340,18 @@ def nuevo_snack(data: SnackInput):
 @router.post("/registrar_cliente", tags=["Cliente"])
 def registrar_cliente(cliente: Cliente):
     try:
+
+        id_persona = cliente.id_persona if cliente.id_persona else None
+
         return oracle.registrar_cliente(
-            persona_id=cliente.id_persona,
-            tipo_cliente=cliente.id_tipo_cliente,
+            id_persona=cliente.id_persona,
+            nombre=cliente.nombre,
+            apellido=cliente.apellido,
+            documento=cliente.documento,
+            email=cliente.email,
+            telefono=cliente.telefono,
+            fecha_nacimiento=cliente.fecha_nacimiento,
+            id_tipo_cliente=cliente.id_tipo_cliente,
             descuento=cliente.descuento,
             observacion=cliente.observacion
         )
