@@ -17,67 +17,7 @@ class Snack(BaseModel):
     precio: float
     stock: int
 
-
-class Cliente(BaseModel):
-    nombre: str
-    apellido: str
-    documento: str
-    email: str
-    telefono: str
-    fecha_nacimiento: str
-    id_tipo_cliente: int
-    descuento: float = 0.0
-    observacion: str = ""
-    id_persona: int = None 
-
-class Empleado(BaseModel):
-    nombre: str
-    apellido: str
-    documento: str
-    email: str
-    telefono: str
-    fecha_nacimiento: str
-    id_cargo: int
-    departamento: str
-    salario: float
-    horario: str
-    id_persona: int = None 
-
-class Cargo(BaseModel):
-    id_cargo: Optional[int] = None
-    nombre: str
-    descripcion: Optional[str] = None
-    activo: bool = True  
-
-class ClienteList(BaseModel):
-    id_persona: int
-    tipo_cliente: str
-    documento: str
-    nombre: str
-    apellido: str
-    documento: str
-    email: Optional[str] = None
-    telefono: Optional[str] = None
-
-class EmpleadoList(BaseModel):
-    id_persona: int
-    nombre: str
-    apellido: str
-    documento: str
-    cargo: str
-    email: str
-    telefono: str
-    departamento: str
-
-class TipoClientes(BaseModel):
-    id_tipo_cliente: int
-    nombre: str
-    descuento_porcentaje: float
-
-class ClienteDocumento(BaseModel):
-    documento: str
-
-class EmpleadoDocumento(BaseModel):
+class ConsultaDocumento(BaseModel):
     documento: str
 
 class ClienteActualizar(BaseModel):
@@ -110,12 +50,11 @@ class SnackCompra(BaseModel):
     cliente_id: int
     snack_id: int
     cantidad: int
-    empleado_id: int
 
 class Pelicula(BaseModel):
-    id_pelicula: Optional[int] = None
+    id: Optional[int] = None
     titulo: str
-    duracion_minutos: int
+    duracion: int
     clasificacion: str
 
 class Sala(BaseModel):
@@ -123,6 +62,13 @@ class Sala(BaseModel):
     nombre: str
     capacidad: int
     tipo: str
+
+class Empleado(BaseModel):
+    id: int
+    nombre: str
+    apellido: str
+    salario: float
+    departamento: str
 
 class Venta(BaseModel):
     id: int
@@ -180,6 +126,48 @@ class FacturaDetalle(BaseModel):
 class GeneroInput(BaseModel):
     genero: str
 
+class PersonaInput(BaseModel):
+    nombre: str
+    apellido: str
+    documento: str
+    email: Optional[str]
+    telefono: Optional[str]
+    fecha_nacimiento: str  # formato YYYY-MM-DD
+
+class ClienteInput(BaseModel):
+    persona: PersonaInput
+    id_tipo_cliente: int
+    descuento: Optional[float] = 0.0
+    observacion: Optional[str] = ""
+
+class EmpleadoInput(BaseModel):
+    persona: PersonaInput
+    cargo:str  # Se usará nombre del cargo en lugar del ID
+    fecha_contratacion: str  # formato YYYY-MM-DD
+    departamento: Optional[str]
+    salario: Optional[float]
+    horario: Optional[str]
+
+class EmpleadoOut(BaseModel):
+    id: int
+    nombre: str
+    apellido: str
+    salario: float
+    departamento: Optional[str]
+
+class FechaRango(BaseModel):
+    fecha_inicio: str  # formato dd-mm-aaaa
+    fecha_fin: str
+
+class PromocionDetalle(BaseModel):
+    id_promocion: int
+    nombre: str
+    fecha_inicio: str
+    fecha_fin: str
+    descuento: float
+    tipo_aplicacion: str
+    id_aplicado: Optional[int]
+
 
 #  SE DECLARA LA CLASE PARA CREAR LOS ROUTERS
 router = APIRouter()
@@ -235,33 +223,34 @@ def peliculas_por_genero(data: GeneroInput):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/peliculas_funciones_activas", response_model=List[str], tags=["Pelicula"])
+def peliculas_con_funciones(fecha_inicio: str = Query(...), fecha_fin: str = Query(...)):
+    try:
+        return oracle.get_peliculas_funciones_rango(fecha_inicio, fecha_fin)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/proximos_estrenos", response_model=List[str], tags=["Pelicula"])
+def proximos_estrenos():
+    try:
+        return oracle.get_proximos_estrenos()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/eliminar_pelicula", tags=["Pelicula"])
+def eliminar_pelicula(id_pelicula: int):
+    try:
+        return oracle.eliminar_pelicula(id_pelicula)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 # ****************** Routers para sección ADMIN
 
-@router.get("/empleados", response_model=List[EmpleadoList], tags=["Administracion"])
+@router.get("/empleados", response_model=List[Empleado], tags=["Administracion"])
 def listar_empleados():
     try:
         return oracle.get_all_empleados()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.get("/cargos", response_model=List[Cargo], tags=["Administracion"])
-def listar_cargos():
-    try:
-        return oracle.get_cargos()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.get("/clientes", response_model=List[ClienteList], tags=["Administracion"])
-def listar_clientes():
-    try:
-        return oracle.get_all_clientes()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.get("/tipo_clientes", response_model=List[TipoClientes], tags=["Administracion"])
-def listar_tipo_clientes():
-    try:
-        return oracle.get_tipo_clientes()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -271,6 +260,52 @@ def listar_facturas():
         return oracle.get_all_facturas()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    
+
+@router.post("/crear_empleado", tags=["Administracion"])
+def crear_empleado(data: EmpleadoInput):
+    try:
+        return oracle.crear_empleado(data.dict())
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    
+@router.post("/actualizar_empleado", tags=["Administracion"])
+def actualizar_empleado(data: EmpleadoInput):
+    try:
+        resultado= oracle.actualizar_empleado(data.dict())
+        print("resultadoooo", resultado)
+        if resultado:
+            return resultado
+        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.delete("/eliminar_empleado", tags=["Administracion"])
+def eliminar_empleado(id_persona: int):
+    try:
+        return oracle.eliminar_empleado(id_persona)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    
+    
+@router.get("/cargos_empleados", response_model=list, tags=["Administracion"])
+def cargos():
+    try:
+        return oracle.get_cargos()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/consultar_empleado_documento", tags=["Administracion"])
+def consultar_empleado_documento(data: ConsultaDocumento):
+    try:
+        result = oracle.consultar_empleado_por_documento(documento=data.documento)
+        if result:
+            return result
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 # ****************** Routers para sección VENTAS
 
@@ -293,7 +328,6 @@ def comprar_snack(data: SnackCompra):
     try:
         return oracle.comprar_snack(
             cliente_id=data.cliente_id,
-            empleado_id=data.empleado_id,
             snack_id=data.snack_id,
             cantidad=data.cantidad
         )
@@ -322,6 +356,17 @@ def detalle_factura(data: FacturaID):
         if result:
             return result
         raise HTTPException(status_code=404, detail="Factura no encontrada")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    
+
+@router.get("/detalle_promocion", response_model=PromocionDetalle, tags=["Ventas"])
+def detalle_promocion(id_promocion: int):
+    try:
+        result = oracle.get_promocion_detalle(id_promocion)
+        if result:
+            return result
+        raise HTTPException(status_code=404, detail="Promoción no encontrada")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -367,47 +412,12 @@ def nuevo_snack(data: SnackInput):
 # ****************** Routers para sección CLIENTE
 
 @router.post("/registrar_cliente", tags=["Cliente"])
-def registrar_cliente(cliente: Cliente):
+def registrar_cliente(data: ClienteInput):
     try:
-
-        id_persona = cliente.id_persona if cliente.id_persona else None
-
-        return oracle.registrar_cliente(
-            id_persona=cliente.id_persona,
-            nombre=cliente.nombre,
-            apellido=cliente.apellido,
-            documento=cliente.documento,
-            email=cliente.email,
-            telefono=cliente.telefono,
-            fecha_nacimiento=cliente.fecha_nacimiento,
-            id_tipo_cliente=cliente.id_tipo_cliente,
-            descuento=cliente.descuento,
-            observacion=cliente.observacion
-        )
+        return oracle.registrar_cliente(data.dict())
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/registrar_empleado", tags=["Empleado"])
-def registrar_empleado(empleado: Empleado):
-    try:
-
-        id_persona = empleado.id_persona if empleado.id_persona else None
-
-        return oracle.registrar_empleado(
-            id_persona=empleado.id_persona,
-            nombre=empleado.nombre,
-            apellido=empleado.apellido,
-            documento=empleado.documento,
-            email=empleado.email,
-            telefono=empleado.telefono,
-            fecha_nacimiento=empleado.fecha_nacimiento,
-            id_cargo=empleado.id_cargo,
-            departamento=empleado.departamento,
-            salario=empleado.salario,
-            horario=empleado.horario
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
 
 @router.get("/clientes_top", tags=["Cliente"])
 def clientes_top():
@@ -417,33 +427,12 @@ def clientes_top():
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/consultar_cliente_documento", tags=["Cliente"])
-def consultar_cliente_documento(data: ClienteDocumento):
+def consultar_cliente_documento(data: ConsultaDocumento):
     try:
         result = oracle.get_info_cliente_por_documento(documento=data.documento)
         if result:
             return result
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-@router.post("/consultar_empleado_documento", tags=["Empleado"])
-def consultar_empleado_documento(data: EmpleadoDocumento):
-    try:
-        result = oracle.get_info_empleado_por_documento(documento=data.documento)
-        if result:
-            return result
-        raise HTTPException(status_code=404, detail="Empleado no encontrado")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/get_cajero", tags=["Empleado"])
-def get_cajero(data: EmpleadoDocumento):
-    try:
-        result = oracle.get_cajero(documento=data.documento)
-        if result:
-            return result
-        raise HTTPException(status_code=404, detail="Cajero no encontrado")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -494,11 +483,15 @@ def funciones_por_pelicula(info: PeliculaID):
 @router.get("/funciones_por_fecha", tags=["Funcion"])
 def funciones_filtradas(
     fecha: Optional[str] = Query(default=None, description="Formato YYYY-MM-DD"),
-    # sala: Optional[int] = Query(default=None),
-    # pelicula: Optional[int] = Query(default=None)
 ):
     try:
-        # return oracle.get_funciones_filtradas(fecha=fecha, sala=sala, pelicula=pelicula)
         return oracle.get_funciones_filtradas(fecha=fecha)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.delete("/eliminar_funcion", tags=["Funcion"])
+def eliminar_funcion(id_funcion: int):
+    try:
+        return oracle.eliminar_funcion(id_funcion)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
