@@ -30,6 +30,25 @@ class Cliente(BaseModel):
     observacion: str = ""
     id_persona: int = None 
 
+class Empleado(BaseModel):
+    nombre: str
+    apellido: str
+    documento: str
+    email: str
+    telefono: str
+    fecha_nacimiento: str
+    id_cargo: int
+    departamento: str
+    salario: float
+    horario: str
+    id_persona: int = None 
+
+class Cargo(BaseModel):
+    id_cargo: Optional[int] = None
+    nombre: str
+    descripcion: Optional[str] = None
+    activo: bool = True  
+
 class ClienteList(BaseModel):
     id_persona: int
     tipo_cliente: str
@@ -39,6 +58,16 @@ class ClienteList(BaseModel):
     documento: str
     email: Optional[str] = None
     telefono: Optional[str] = None
+
+class EmpleadoList(BaseModel):
+    id_persona: int
+    nombre: str
+    apellido: str
+    documento: str
+    cargo: str
+    email: str
+    telefono: str
+    departamento: str
 
 class TipoClientes(BaseModel):
     id_tipo_cliente: int
@@ -94,13 +123,6 @@ class Sala(BaseModel):
     nombre: str
     capacidad: int
     tipo: str
-
-class Empleado(BaseModel):
-    id: int
-    nombre: str
-    apellido: str
-    salario: float
-    departamento: str
 
 class Venta(BaseModel):
     id: int
@@ -215,10 +237,17 @@ def peliculas_por_genero(data: GeneroInput):
 
 # ****************** Routers para sección ADMIN
 
-@router.get("/empleados", response_model=List[Empleado], tags=["Administracion"])
+@router.get("/empleados", response_model=List[EmpleadoList], tags=["Administracion"])
 def listar_empleados():
     try:
         return oracle.get_all_empleados()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/cargos", response_model=List[Cargo], tags=["Administracion"])
+def listar_cargos():
+    try:
+        return oracle.get_cargos()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -358,6 +387,28 @@ def registrar_cliente(cliente: Cliente):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.post("/registrar_empleado", tags=["Empleado"])
+def registrar_empleado(empleado: Empleado):
+    try:
+
+        id_persona = empleado.id_persona if empleado.id_persona else None
+
+        return oracle.registrar_empleado(
+            id_persona=empleado.id_persona,
+            nombre=empleado.nombre,
+            apellido=empleado.apellido,
+            documento=empleado.documento,
+            email=empleado.email,
+            telefono=empleado.telefono,
+            fecha_nacimiento=empleado.fecha_nacimiento,
+            id_cargo=empleado.id_cargo,
+            departamento=empleado.departamento,
+            salario=empleado.salario,
+            horario=empleado.horario
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
 @router.get("/clientes_top", tags=["Cliente"])
 def clientes_top():
     try:
@@ -375,10 +426,21 @@ def consultar_cliente_documento(data: ClienteDocumento):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.post("/consultar_empleado_documento", tags=["Empleado"])
+def consultar_empleado_documento(data: EmpleadoDocumento):
+    try:
+        result = oracle.get_info_empleado_por_documento(documento=data.documento)
+        if result:
+            return result
+        raise HTTPException(status_code=404, detail="Empleado no encontrado")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.post("/get_cajero", tags=["Empleado"])
 def get_cajero(data: EmpleadoDocumento):
     try:
-        result = oracle.get_info_cliente_por_documento(documento=data.documento)
+        result = oracle.get_cajero(documento=data.documento)
         if result:
             return result
         raise HTTPException(status_code=404, detail="Cajero no encontrado")

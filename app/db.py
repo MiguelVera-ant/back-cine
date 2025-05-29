@@ -90,6 +90,30 @@ def get_all_clientes():
     # Devuelve lista de clientes como diccionarios
     return [dict(zip(columns, row)) for row in rows]
 
+def get_all_empleados():
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""SELECT e.id_persona, p.nombre, p.apellido, p.documento, p.email, p.telefono, c.nombre as cargo, e.fecha_contratacion, e.departamento, e.salario, e.horario
+    FROM EMPLEADO e INNER JOIN PERSONA p ON e.id_persona = p.id_persona INNER JOIN CARGO c ON e.id_cargo = c.id_cargo
+    """)
+    rows = cursor.fetchall()
+    columns = [col[0].lower() for col in cursor.description]
+    cursor.close()
+    conn.close()
+    # Devuelve lista de empleados como diccionarios
+    return [dict(zip(columns, row)) for row in rows]
+
+def get_cargos():
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("""SELECT * FROM CARGO""")
+    rows = cursor.fetchall()
+    columns = [col[0].lower() for col in cursor.description]
+    cursor.close()
+    conn.close()
+    # Devuelve lista de cargos como diccionarios
+    return [dict(zip(columns, row)) for row in rows]
+
 def get_tipo_clientes():
     conn = get_connection()
     cursor = conn.cursor()
@@ -459,6 +483,72 @@ def registrar_cliente(
         LOGGER.error(f"Error en registrar_cliente: {e}")
         return {"error": "Error registrando cliente"}
 
+def registrar_empleado(
+    nombre: str,
+    apellido: str,
+    documento: str,
+    email: str,
+    telefono: str,
+    fecha_nacimiento: str,
+    id_cargo: int,
+    departamento: str,
+    horario: str,
+    salario: int = 0,
+    id_persona: int = None
+):
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+
+        if id_persona is None:
+            cursor.execute("SELECT ID_PERSONA FROM PERSONA WHERE DOCUMENTO = :1", [documento])
+            existing = cursor.fetchone()
+
+            if existing:
+                return {"error": "Ya existe una persona registrada con ese documento"}
+
+            cursor.execute("""
+                INSERT INTO PERSONA (NOMBRE, APELLIDO, DOCUMENTO, EMAIL, TELEFONO, FECHA_NACIMIENTO)
+                VALUES (:1, :2, :3, :4, :5, TO_DATE(:6, 'YYYY-MM-DD'))
+            """, [nombre, apellido, documento, email, telefono, fecha_nacimiento])
+
+            cursor.execute("SELECT ID_PERSONA FROM PERSONA WHERE DOCUMENTO = :1", [documento])
+            id_persona = cursor.fetchone()[0]
+
+            cursor.execute("""
+                INSERT INTO EMPLEADO (
+                    ID_PERSONA, ID_CARGO, fecha_contratacion,
+                    DEPARTAMENTO, SALARIO, HORARIO
+                ) VALUES (:1, :2, SYSDATE, :3, :4, :5)
+            """, [id_persona, id_cargo, departamento, salario, horario])
+
+        else:
+            cursor.execute("""
+                UPDATE PERSONA SET
+                    NOMBRE = :1,
+                    APELLIDO = :2,
+                    DOCUMENTO = :3,
+                    EMAIL = :4,
+                    TELEFONO = :5,
+                    FECHA_NACIMIENTO = TO_DATE(:6, 'YYYY-MM-DD')
+                WHERE ID_PERSONA = :7
+            """, [nombre, apellido, documento, email, telefono, fecha_nacimiento, id_persona])
+
+            cursor.execute("""
+                UPDATE EMPLEADO SET
+                    ID_CARGO = :1, 
+                    DEPARTAMENTO = :2, SALARIO = :3, HORARIO = :4
+                WHERE ID_PERSONA = :5
+            """, [id_cargo, departamento, salario, horario, id_persona])
+
+        conn.commit()
+        return {"mensaje": "Empleado registrado o actualizado con éxito"}
+
+    except Exception as e:
+        conn.rollback()
+        LOGGER.error(f"Error en registrar_empleado: {e}")
+        return {"error": "Error registrando empleado"}
+
 
 
 # Consultar disponibilidad de asientos para una función
@@ -570,6 +660,39 @@ def get_info_cliente_por_documento(documento: str):
         LOGGER.error(f"Error consultando cliente por documento: {e}")
         return None
 
+def get_info_empleado_por_documento(documento: str):
+        try:
+            conn = get_connection()
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT p.ID_PERSONA, p.NOMBRE, p.APELLIDO, p.DOCUMENTO, p.EMAIL, p.TELEFONO, TO_CHAR(p.FECHA_NACIMIENTO, 'YYYY-MM-DD') as FECHA_NACIMIENTO,
+                       e.ID_CARGO, TO_CHAR(e.FECHA_CONTRATACION, 'YYYY-MM-DD') as FECHA_CONTRATACION, e.DEPARTAMENTO, e.SALARIO, e.HORARIO
+                FROM PERSONA p
+                JOIN EMPLEADO e ON p.ID_PERSONA = e.ID_PERSONA
+                WHERE p.DOCUMENTO = :documento
+            """, [documento])
+
+            row = cursor.fetchone()
+            if row:
+                return {
+                    "id_persona": row[0],
+                    "nombre": row[1],
+                    "apellido": row[2],
+                    "documento": row[3],
+                    "email": row[4],
+                    "telefono": row[5],
+                    "fecha_nacimiento": row[6],
+                    "id_cargo": row[7],
+                    "fecha_contratacion": row[8],
+                    "departamento": row[9],
+                    "salario": row[10],
+                    "horario": row[11]
+                }
+            return None
+        except Exception as e:
+            LOGGER.error(f"Error consultando empleado por documento: {e}")
+            return None
+
         
 def get_cajero(documento: str):
     try:
@@ -584,7 +707,6 @@ def get_cajero(documento: str):
 
         row = cursor.fetchone()
         if row:
-            observaciones = row[10].read() if row[10] else None
             return {
                 "id_persona": row[0],
                 "nombre": row[1],
@@ -595,56 +717,6 @@ def get_cajero(documento: str):
     except Exception as e:
         LOGGER.error(f"Error consultando cliente por documento: {e}")
         return None
-
-def actualizar_datos_cliente(cliente: dict):
-    try:
-        print("dataaaaa",cliente)
-        conn = get_connection()
-        cursor = conn.cursor()
-
-        # Obtener ID_PERSONA si solo viene DOCUMENTO
-        if "id_persona" not in cliente or not cliente["id_persona"]:
-            cursor.execute("SELECT ID_PERSONA FROM PERSONA WHERE DOCUMENTO = :doc", [cliente["documento"]])
-            result = cursor.fetchone()
-            if not result:
-                return {"error": "Cliente no encontrado por documento"}
-            cliente["id_persona"] = result[0]
-
-        # Actualiza PERSONA con campos opcionales
-        persona_update = []
-        persona_params = []
-        for campo in ["nombre", "apellido", "documento", "email", "telefono", "fecha_nacimiento"]:
-            if campo in cliente:
-                if campo == "fecha_nacimiento":
-                    persona_update.append(f"FECHA_NACIMIENTO = TO_DATE(:{len(persona_params)+1}, 'YYYY-MM-DD')")
-                else:
-                    persona_update.append(f"{campo.upper()} = :{len(persona_params)+1}")
-                persona_params.append(cliente[campo])
-
-        if persona_update:
-            sql = f"UPDATE PERSONA SET {', '.join(persona_update)} WHERE ID_PERSONA = :{len(persona_params)+1}"
-            persona_params.append(cliente["id_persona"])
-            cursor.execute(sql, persona_params)
-
-        # Actualiza CLIENTE con campos opcionales
-        cliente_update = []
-        cliente_params = []
-        for campo in ["id_tipo_cliente", "descuento_personalizado", "observaciones_personalizadas"]:
-            if campo in cliente:
-                cliente_update.append(f"{campo.upper()} = :{len(cliente_params)+1}")
-                cliente_params.append(cliente[campo])
-
-        if cliente_update:
-            sql = f"UPDATE CLIENTE SET {', '.join(cliente_update)} WHERE ID_PERSONA = :{len(cliente_params)+1}"
-            cliente_params.append(cliente["id_persona"])
-            cursor.execute(sql, cliente_params)
-
-        conn.commit()
-        return {"mensaje": "Datos del cliente actualizados correctamente."}
-    except Exception as e:
-        conn.rollback()
-        LOGGER.error(f"Error actualizando datos del cliente: {e}")
-        return {"error": str(e)}
 
 
 def get_pelicula_detalle(id_pelicula: int):
@@ -825,29 +897,4 @@ def get_all_facturas():
         ]
     except Exception as e:
         LOGGER.error(f"Error al obtener facturas: {e}")
-        return {"error": str(e)}
-
-def get_all_empleados():
-    try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("""
-            SELECT e.ID_PERSONA, p.NOMBRE, p.APELLIDO, e.SALARIO, e.DEPARTAMENTO
-            FROM EMPLEADO e
-            JOIN PERSONA p ON e.ID_PERSONA = p.ID_PERSONA
-        """)
-        rows = cursor.fetchall()
-        cursor.close()
-        conn.close()
-        return [
-            {
-                "id": r[0],
-                "nombre": r[1],
-                "apellido": r[2],
-                "salario": r[3],
-                "departamento": r[4]
-            } for r in rows
-        ]
-    except Exception as e:
-        LOGGER.error(f"Error al obtener empleados: {e}")
         return {"error": str(e)}
