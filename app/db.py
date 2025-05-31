@@ -106,7 +106,8 @@ def get_all_empleados():
 def get_cargos():
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("""SELECT * FROM CARGO""")
+    cursor.execute("""SELECT DISTINCT *
+        FROM CARGO""")
     rows = cursor.fetchall()
     columns = [col[0].lower() for col in cursor.description]
     cursor.close()
@@ -321,44 +322,40 @@ def aplicar_descuento(cliente_id: int, precio:float):
         LOGGER.error(f"Error aplicando descuento: {e}")
         return "Error aplicando descuento"
 
-def comprar_boleto(cliente_id: int, funcion_id: int, asiento_id: int, tipo_boleto: str, metodo_pago:str, empleado_id:int):
+def comprar_boleto(cliente_id: int, funcion_id: int, asiento_id: int, tipo_boleto: str, metodo_pago: str, empleado_id: int):
     try:
         conn = get_connection()
         cursor = conn.cursor()
 
-        # Verificar si el asiento está ocupado
         cursor.execute("SELECT OCUPADO FROM ASIENTO WHERE ID_ASIENTO = :id", [asiento_id])
         ocupado = cursor.fetchone()
-        print("ocupado ???", ocupado)
         if not ocupado or ocupado[0] == 1:
             return "El asiento ya está ocupado"
 
-        # Obtener precio base de la función
         cursor.execute("SELECT PRECIO_BASE FROM FUNCION WHERE ID_FUNCION = :id", [funcion_id])
         precio = cursor.fetchone()
-        print("precio", precio)
         if not precio:
             return "Función no encontrada"
         
         precio_desc = aplicar_descuento(cliente_id, precio[0])
-        print("precio desc", precio_desc)
-        # Crear venta
-        now = datetime.datetime.now()
-        cursor.execute("SELECT NVL(MAX(ID_VENTA), 0)+1 FROM VENTA")
-        nueva_venta_id:int = cursor.fetchone()[0]
-        print("nnueva venta", nueva_venta_id)
         
+        # Generar nuevo ID de venta
+        cursor.execute("SELECT NVL(MAX(ID_VENTA), 0)+1 FROM VENTA")
+        nueva_venta_id = cursor.fetchone()[0]
+
+        now = datetime.datetime.now()
+
+        # Insertar la venta incluyendo el ID_EMPLEADO
         cursor.execute("""
-            INSERT INTO VENTA (ID_VENTA, ID_PERSONA, ID_EMPLEADO, FECHA, TOTAL, METODO_PAGO, ESTADO)
-            VALUES (:1, :2, :3, :4, :5,:6, 'COMPLETADO')
-        """, [nueva_venta_id, cliente_id,empleado_id, now, precio_desc, metodo_pago])
-        print("venta insertada")
-            
-        # Crear boleto
+            INSERT INTO VENTA (ID_VENTA, ID_PERSONA, FECHA, TOTAL, METODO_PAGO, ESTADO, ID_EMPLEADO)
+            VALUES (:1, :2, :3, :4, :5, 'COMPLETADO', :6)
+        """, [nueva_venta_id, cliente_id, now, precio_desc, metodo_pago, empleado_id])
+
+        # Obtener nuevo ID de boleto
         cursor.execute("SELECT NVL(MAX(ID_BOLETO), 0)+1 FROM BOLETO")
-        boleto_id:int = cursor.fetchone()[0]
-        print("boletod id??", boleto_id)
-        print("boleto_id, funcion_id, nueva_venta_id, asiento_id, tipo_boleto, precio_desc", type(boleto_id), type(funcion_id), type(nueva_venta_id), type(asiento_id), type(tipo_boleto), type(precio_desc))
+        boleto_id = cursor.fetchone()[0]
+
+        # Insertar el boleto
         cursor.execute("""
             INSERT INTO BOLETO (ID_BOLETO, ID_FUNCION, ID_VENTA, ID_ASIENTO, TIPO_BOLETO, PRECIO, ESTADO)
             VALUES (:1, :2, :3, :4, :5, :6, '1')
@@ -366,14 +363,21 @@ def comprar_boleto(cliente_id: int, funcion_id: int, asiento_id: int, tipo_bolet
 
         # Marcar asiento como ocupado
         cursor.execute("UPDATE ASIENTO SET OCUPADO = 1 WHERE ID_ASIENTO = :id", [asiento_id])
-        print("se marco el asiento???")
+
         conn.commit()
-        return {"venta_id": nueva_venta_id, "boleto_id": boleto_id, "precio_pagado": precio_desc}
+
+        return {
+            "venta_id": nueva_venta_id,
+            "boleto_id": boleto_id,
+            "precio_pagado": precio_desc
+        }
+
     except Exception as e:
         conn.rollback()
         LOGGER.error(f"Error al comprar boleto: {e}")
+        return f"Error: {str(e)}"
 
-def comprar_snack(cliente_id: int, snack_id: int, cantidad: int) -> dict:
+def comprar_snack(cliente_id: int, snack_id: int, cantidad: int, metodo_pago: str, id_empleado: int) -> dict:
     try:
         conn = get_connection()
         cursor = conn.cursor()
@@ -398,9 +402,9 @@ def comprar_snack(cliente_id: int, snack_id: int, cantidad: int) -> dict:
         cursor.execute("SELECT NVL(MAX(ID_VENTA), 0)+1 FROM VENTA")
         nueva_venta_id = cursor.fetchone()[0]
         cursor.execute("""
-            INSERT INTO VENTA (ID_VENTA, ID_PERSONA, FECHA, TOTAL, ESTADO, METODO_PAGO)
-            VALUES (:1, :2, :3, :4, 'COMPLETADO', 'EFECTIVO')
-        """, [nueva_venta_id, cliente_id, now, total_con_desc])
+            INSERT INTO VENTA (ID_VENTA, ID_PERSONA, FECHA, TOTAL, ESTADO, METODO_PAGO, ID_EMPLEADO)
+            VALUES (:1, :2, :3, :4, 'COMPLETADO', :5, :6)
+        """, [nueva_venta_id, cliente_id, now, total_con_desc, metodo_pago, id_empleado])
 
         # Insertar detalle de snack
         cursor.execute("""
@@ -417,9 +421,6 @@ def comprar_snack(cliente_id: int, snack_id: int, cantidad: int) -> dict:
         conn.rollback()
         LOGGER.error(f"Error en compra de snack: {e}")
         return "Error en compra de snack"
-
-
-
 
 # Registrar nuevo cliente (o actualizar datos si ya existe)
 def registrar_cliente(data):
@@ -484,7 +485,7 @@ def consultar_asientos_disponibles(funcion_id: int):
             SELECT a.ID_ASIENTO, a.FILA, a.NUMERO, a.TIPO, a.OCUPADO
             FROM ASIENTO a
             JOIN FUNCION f ON a.ID_SALA = f.ID_SALA
-            WHERE f.ID_FUNCION = :1 AND a.OCUPADO != 1
+            WHERE f.ID_FUNCION = :1
         """, [funcion_id])
 
         asientos = [
@@ -493,6 +494,7 @@ def consultar_asientos_disponibles(funcion_id: int):
                 "fila": row[1],
                 "numero": row[2],
                 "tipo": row[3],
+                "ocupado": bool(row[4])
                 # "ocupado": bool(row[4])
             } for row in cursor.fetchall()
         ]
@@ -510,7 +512,8 @@ def funciones_por_pelicula(pelicula_id: int):
             SELECT f.ID_FUNCION, f.FECHA_HORA, f.FORMATO, f.IDIOMA, s.NOMBRE as SALA
             FROM FUNCION f
             JOIN SALA s ON f.ID_SALA = s.ID_SALA
-            WHERE f.ID_PELICULA = :1 AND f.ACTIVA = 1
+            JOIN PELICULA p ON f.ID_PELICULA = p.ID_PELICULA
+            WHERE f.ID_PELICULA = :1 AND f.ACTIVA = 1 AND f.FECHA_HORA > SYSDATE AND f.FECHA_HORA > p.FECHA_ESTRENO
             ORDER BY f.FECHA_HORA
         """, [pelicula_id])
 
@@ -813,31 +816,6 @@ def get_all_facturas():
     except Exception as e:
         LOGGER.error(f"Error al obtener facturas: {e}")
         return {"error": str(e)}
-
-def get_all_empleados():
-    try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("""
-            SELECT e.ID_PERSONA, p.NOMBRE, p.APELLIDO, e.SALARIO, e.DEPARTAMENTO
-            FROM EMPLEADO e
-            JOIN PERSONA p ON e.ID_PERSONA = p.ID_PERSONA
-        """)
-        rows = cursor.fetchall()
-        cursor.close()
-        conn.close()
-        return [
-            {
-                "id": r[0],
-                "nombre": r[1],
-                "apellido": r[2],
-                "salario": r[3],
-                "departamento": r[4]
-            } for r in rows
-        ]
-    except Exception as e:
-        LOGGER.error(f"Error al obtener empleados: {e}")
-        return {"error": str(e)}
     
 
 def crear_empleado(data):
@@ -846,14 +824,6 @@ def crear_empleado(data):
         cursor = conn.cursor()
 
         persona = data["persona"]
-        cargo_nombre = data.get("cargo")
-
-        # Validación del cargo
-        cursor.execute("SELECT ID_CARGO FROM CARGO WHERE LOWER(NOMBRE) = LOWER(:nombre)", [cargo_nombre])
-        result = cursor.fetchone()
-        if not result:
-            raise Exception(f"Cargo '{cargo_nombre}' no encontrado")
-        id_cargo = result[0]
 
         # Obtener nuevo ID_PERSONA
         cursor.execute("SELECT NVL(MAX(ID_PERSONA), 0) + 1 FROM PERSONA")
@@ -874,14 +844,16 @@ def crear_empleado(data):
             1
         ])
 
+        fecha_contratacion = datetime.datetime.now().strftime('%Y-%m-%d')
+
         # Insertar en EMPLEADO
         cursor.execute("""
             INSERT INTO EMPLEADO (ID_PERSONA, ID_CARGO, FECHA_CONTRATACION, DEPARTAMENTO, SALARIO, HORARIO)
             VALUES (:1, :2, TO_DATE(:3, 'YYYY-MM-DD'), :4, :5, :6)
         """, [
             id_persona,
-            id_cargo,
-            data["fecha_contratacion"],
+            data["id_cargo"],
+            fecha_contratacion,
             data.get("departamento"),
             data.get("salario"),
             data.get("horario")
@@ -895,17 +867,21 @@ def crear_empleado(data):
         LOGGER.error(f"Error al crear empleado completo: {e}")
         return {"error": str(e)}
 
-def actualizar_empleado(id_persona: int, data: dict):
+def actualizar_empleado(data: dict):
     try:
         conn = get_connection()
         cursor = conn.cursor()
+
+        id_persona = data.get("id_persona")
+        if not id_persona:
+            return {"error": "Falta el campo id_persona"}
 
         # Actualizar PERSONA si vienen datos
         persona = data.get("persona")
         if persona:
             update_fields = []
             params = []
-            for campo in ["nombre", "apellido", "documento", "email", "telefono", "fecha_nacimiento", "activo"]:
+            for campo in ["nombre", "apellido", "documento", "email", "telefono", "fecha_nacimiento"]:
                 if campo in persona:
                     if campo == "fecha_nacimiento":
                         update_fields.append(f"{campo.upper()} = TO_DATE(:{len(params)+1}, 'YYYY-MM-DD')")
@@ -939,6 +915,8 @@ def actualizar_empleado(id_persona: int, data: dict):
         LOGGER.error(f"Error actualizando empleado: {e}")
         return {"error": str(e)}
 
+
+
 def eliminar_empleado(id_persona):
     try:
         conn = get_connection()
@@ -951,19 +929,22 @@ def eliminar_empleado(id_persona):
         LOGGER.error(f"Error eliminando empleado: {e}")
         return {"error": str(e)}
 
-def get_peliculas_funciones_rango(fecha_inicio, fecha_fin):
+def get_peliculas_funciones_rango():
     try:
         conn = get_connection()
         cursor = conn.cursor()
+        hoy = datetime.datetime.now()
+        fecha_fin = (hoy + datetime.timedelta(days=30)).strftime('%d-%m-%Y')
+        hoy_str = hoy.strftime('%d-%m-%Y')
         cursor.execute("""
-            SELECT DISTINCT p.TITULO
+            SELECT DISTINCT p.TITULO, p.ID_PELICULA, p.DURACION_MINUTOS, p.CLASIFICACION
             FROM FUNCION f
             JOIN PELICULA p ON f.ID_PELICULA = p.ID_PELICULA
             WHERE TRUNC(f.FECHA_HORA) BETWEEN TO_DATE(:1, 'DD-MM-YYYY') AND TO_DATE(:2, 'DD-MM-YYYY')
-            AND f.ACTIVA = 1
-        """, [fecha_inicio, fecha_fin])
+            AND f.ACTIVA = 1 AND f.feCHA_HORA > p.FECHA_ESTRENO
+        """, [hoy_str, fecha_fin])
         rows = cursor.fetchall()
-        return [r[0] for r in rows]
+        return [{"titulo": r[0], "id_pelicula": r[1], "duracion_minutos": r[2], "clasificacion": r[3]} for r in rows]
     except Exception as e:
         LOGGER.error(f"Error obteniendo funciones en rango: {e}")
         return {"error": str(e)}
@@ -973,13 +954,26 @@ def get_proximos_estrenos():
         conn = get_connection()
         cursor = conn.cursor()
         cursor.execute("""
-            SELECT TITULO
-            FROM PELICULA
-            WHERE FECHA_ESTRENO > SYSDATE
-            ORDER BY FECHA_ESTRENO ASC
+            SELECT p.ID_PELICULA, p.TITULO, p.CLASIFICACION, p.DURACION_MINUTOS, p.FECHA_ESTRENO
+            FROM PELICULA P WHERE p.FECHA_ESTRENO > SYSDATE
+            AND p.ACTIVA = 1
         """)
         rows = cursor.fetchall()
-        return [r[0] for r in rows]
+        peliculas = []
+
+        for row in rows:
+            pelicula = {
+                "id_pelicula": row[0],                      
+                "titulo": row[1],
+                "clasificacion": row[2],
+                "duracion_minutos": row[3],
+                "fecha_estreno": row[4].strftime('%Y-%m-%d') if row[4] else None
+            }
+            peliculas.append(pelicula)
+
+        cursor.close()
+        conn.close()
+        return peliculas
     except Exception as e:
         LOGGER.error(f"Error obteniendo próximos estrenos: {e}")
         return {"error": str(e)}
@@ -1034,18 +1028,6 @@ def eliminar_funcion(id_funcion):
         LOGGER.error(f"Error eliminando función: {e}")
         return {"error": str(e)}
 
-def get_cargos():
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT DISTINCT NOMBRE
-        FROM CARGO
-    """)
-    rows = cursor.fetchall()
-    cursor.close()
-    conn.close()
-    return [r[0] for r in rows]
-
 def consultar_empleado_por_documento(documento: str):
     try:
         conn = get_connection()
@@ -1061,6 +1043,51 @@ def consultar_empleado_por_documento(documento: str):
             JOIN EMPLEADO e ON p.ID_PERSONA = e.ID_PERSONA
             JOIN CARGO c ON e.ID_CARGO = c.ID_CARGO
             WHERE p.DOCUMENTO = :doc
+        """, {"doc": documento})
+
+        row = cursor.fetchone()
+        cursor.close()
+        conn.close()
+
+        if row:
+            return {
+                "id_persona": row[0],
+                "nombre": row[1],
+                "apellido": row[2],
+                "documento": row[3],
+                "email": row[4],
+                "telefono": row[5],
+                "fecha_nacimiento": row[6],
+                "activo": row[7],
+                "id_cargo": row[8],
+                "fecha_contratacion": row[9],
+                "departamento": row[10],
+                "salario": row[11],
+                "horario": row[12],
+                "cargo": row[13]
+            }
+        else:
+            return None
+
+    except Exception as e:
+        LOGGER.error(f"Error al consultar empleado por documento: {e}")
+        return {"error": str(e)}
+    
+def get_cajero(documento: str):
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT p.ID_PERSONA, p.NOMBRE, p.APELLIDO, p.DOCUMENTO, p.EMAIL, p.TELEFONO, 
+                   TO_CHAR(p.FECHA_NACIMIENTO, 'YYYY-MM-DD'), p.ACTIVO,
+                   e.ID_CARGO, TO_CHAR(e.FECHA_CONTRATACION, 'YYYY-MM-DD'), 
+                   e.DEPARTAMENTO, e.SALARIO, e.HORARIO,
+                   c.NOMBRE as CARGO
+            FROM PERSONA p
+            JOIN EMPLEADO e ON p.ID_PERSONA = e.ID_PERSONA
+            JOIN CARGO c ON e.ID_CARGO = c.ID_CARGO
+            WHERE p.DOCUMENTO = :doc AND e.id_cargo = (SELECT ID_CARGO FROM CARGO WHERE NOMBRE = 'Cajero')
         """, {"doc": documento})
 
         row = cursor.fetchone()
